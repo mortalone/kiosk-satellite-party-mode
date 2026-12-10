@@ -21,11 +21,38 @@ from urllib.parse import parse_qs, urlparse
 from xml.etree import ElementTree as ET
 
 from fastapi import FastAPI, Request
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 
 LOG = logging.getLogger("youtube_bridge")
 VIDEO_ID = re.compile(r"^[A-Za-z0-9_-]{11}$")
-VERSION = "0.1.4"
+VERSION = "0.1.5"
+
+
+def _yt_error_reason(stderr: bytes) -> str:
+    error = stderr.decode(errors="replace").lower()
+    if "not a bot" in error:
+        return "YouTube requests verification; anonymous playback is blocked"
+    if "certificate" in error:
+        return "YouTube connection certificate could not be verified"
+    if "private" in error or "unavailable" in error:
+        return "Video is private, unavailable or restricted"
+    if "format" in error:
+        return "YouTube did not provide a usable audio format"
+    if "file is larger" in error or "max-filesize" in error:
+        return "Audio exceeds the cache size limit"
+    return "YouTube extraction failed"
+
+
+def _kill_process(proc):
+    if proc is None or proc.returncode is not None:
+        return
+    try:
+        if os.name == "posix":
+            os.killpg(proc.pid, signal.SIGKILL)
+        else:
+            proc.kill()
+    except ProcessLookupError:
+        pass
 
 
 class BridgeError(Exception):
@@ -162,41 +189,29 @@ class Bridge:
             item["starred"] = row[1]
         return item
 
-    async def command(self, args: list[str], timeout: int = 90) -> str:
+    def _yt_dlp_base(self) -> list[str]:
         base = [sys.executable, "-m", "yt_dlp", "--ignore-config", "--no-warnings", "--no-progress",
                 "--socket-timeout", "15", "--retries", "1", "--extractor-retries", "1",
                 "--js-runtimes", "node", "--no-playlist"]
         cookies = self.data / "cookies.txt"
         if cookies.exists():
             base += ["--cookies", str(cookies)]
+        return base
+
+    async def command(self, args: list[str], timeout: int = 90) -> str:
+        base = self._yt_dlp_base()
         async with self.jobs:
             proc = await asyncio.create_subprocess_exec(*base, *args, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
                                                         start_new_session=True)
             try:
                 stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout)
             except BaseException:
-                if proc.returncode is None:
-                    try:
-                        os.killpg(proc.pid, signal.SIGKILL)
-                    except ProcessLookupError:
-                        pass
+                _kill_process(proc)
                 await proc.wait()
                 raise
         if proc.returncode:
             # yt-dlp's full stderr may contain signed URLs or cookie data.
-            error = stderr.decode(errors="replace").lower()
-            reason = "YouTube extraction failed"
-            if "not a bot" in error:
-                reason = "YouTube requests verification; anonymous playback is blocked"
-            elif "certificate" in error:
-                reason = "YouTube connection certificate could not be verified"
-            elif "private" in error or "unavailable" in error:
-                reason = "Video is private, unavailable or restricted"
-            elif "format" in error:
-                reason = "YouTube did not provide a usable audio format"
-            elif "file is larger" in error or "max-filesize" in error:
-                reason = "Audio exceeds the cache size limit"
-            raise BridgeError(reason, 70)
+            raise BridgeError(_yt_error_reason(stderr), 70)
         return stdout.decode()
 
     async def detail(self, item_id: str, saved: bool = False) -> dict:
@@ -322,8 +337,10 @@ class Bridge:
 
     async def _generate(self, item_id: str) -> Path:
         # Full metadata prevents accidentally downloading long videos or live streams.
-        result = await self.command(["--skip-download", "--dump-single-json", "https://www.youtube.com/watch?v=" + item_id])
-        self.put(json.loads(result))
+        if not self.find(item_id):
+            # Full metadata prevents accidentally downloading long videos or live streams.
+            result = await self.command(["--skip-download", "--dump-single-json", "https://www.youtube.com/watch?v=" + item_id])
+            self.put(json.loads(result))
         await self.prune()
         with tempfile.TemporaryDirectory(dir=self.cache, prefix="work-") as tmp:
             output = str(Path(tmp) / "audio.%(ext)s")
@@ -389,9 +406,122 @@ class Bridge:
                     self.audio_tasks.pop(item_id, None)
                     self.background_audio.discard(item_id)
                 if not completed.cancelled():
-                    completed.exception()  # retrieve errors when HTTP requester disconnected
+                    exc = completed.exception()
+                    if exc is not None:
+                        LOG.warning("Audio generation failed for %s: %s", item_id, exc)
             task.add_done_callback(done)
         return await asyncio.shield(task)
+
+    async def _spawn_live_pipeline(self, item_id: str):
+        read_fd, write_fd = os.pipe()
+        yt_proc = ff_proc = None
+        try:
+            yt_args = self._yt_dlp_base() + ["-f", "bestaudio/best", "-o", "-", "https://www.youtube.com/watch?v=" + item_id]
+            ff_args = ["ffmpeg", "-v", "error", "-i", "pipe:0", "-vn", "-c:a", "libmp3lame",
+                       "-b:a", "192k", "-ar", "44100", "-ac", "2", "-f", "mp3", "pipe:1"]
+            yt_proc = await asyncio.create_subprocess_exec(
+                *yt_args, stdout=write_fd, stderr=asyncio.subprocess.PIPE, start_new_session=True)
+            os.close(write_fd)
+            write_fd = -1
+            ff_proc = await asyncio.create_subprocess_exec(
+                *ff_args, stdin=read_fd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+                start_new_session=True)
+            os.close(read_fd)
+            read_fd = -1
+            return yt_proc, ff_proc
+        except BaseException:
+            if write_fd >= 0:
+                os.close(write_fd)
+            if read_fd >= 0:
+                os.close(read_fd)
+            _kill_process(ff_proc)
+            _kill_process(yt_proc)
+            raise
+
+    async def open_live_stream(self, item_id: str):
+        await self.detail(item_id)
+        if (self.cache / (item_id + ".mp3")).is_file():
+            return None
+        started = time.monotonic()
+        self.foreground_audio[item_id] = self.foreground_audio.get(item_id, 0) + 1
+        yt_proc = ff_proc = None
+        try:
+            await self.cancel_prefetch(keep=set())
+            yt_proc, ff_proc = await self._spawn_live_pipeline(item_id)
+            first_chunk = await asyncio.wait_for(ff_proc.stdout.read(32768), timeout=30)
+            if not first_chunk:
+                _kill_process(yt_proc)
+                _kill_process(ff_proc)
+                yt_err = await yt_proc.stderr.read() if yt_proc.stderr else b""
+                await asyncio.gather(yt_proc.wait(), ff_proc.wait(), return_exceptions=True)
+                raise BridgeError(_yt_error_reason(yt_err) if yt_proc.returncode else "YouTube did not return playable audio", 70)
+        except BaseException:
+            _kill_process(ff_proc)
+            _kill_process(yt_proc)
+            for proc in (ff_proc, yt_proc):
+                if proc is not None:
+                    await proc.wait()
+            self.foreground_audio[item_id] -= 1
+            if not self.foreground_audio[item_id]:
+                self.foreground_audio.pop(item_id)
+            raise
+
+        LOG.info("Live stream %s started (TTFB %.2fs)", item_id, time.monotonic() - started)
+
+        async def chunks():
+            work_path = self.cache / f"work-{item_id}-{os.getpid()}-{id(ff_proc)}.mp3"
+            work_file = work_path.open("wb")
+            keep_cache = True
+            total_bytes = 0
+            budget = self.cache_mb * 1024 * 1024
+            try:
+                for chunk_source in (first_chunk,):
+                    total_bytes += len(chunk_source)
+                    if total_bytes <= budget:
+                        work_file.write(chunk_source)
+                    else:
+                        keep_cache = False
+                    yield chunk_source
+                while True:
+                    chunk = await ff_proc.stdout.read(32768)
+                    if not chunk:
+                        break
+                    if keep_cache:
+                        total_bytes += len(chunk)
+                        if total_bytes <= budget:
+                            work_file.write(chunk)
+                        else:
+                            keep_cache = False
+                            work_file.close()
+                            work_path.unlink(missing_ok=True)
+                    yield chunk
+                yt_rc, ff_rc = await asyncio.gather(yt_proc.wait(), ff_proc.wait())
+                if not work_file.closed:
+                    work_file.close()
+                if keep_cache and yt_rc == 0 and ff_rc == 0 and total_bytes > 0:
+                    target = self.cache / (item_id + ".mp3")
+                    if not target.exists():
+                        try:
+                            await self.prune(total_bytes)
+                            shutil.move(work_path, target)
+                            os.utime(target, None)
+                        except BridgeError:
+                            pass
+            finally:
+                if not work_file.closed:
+                    work_file.close()
+                work_path.unlink(missing_ok=True)
+                _kill_process(ff_proc)
+                _kill_process(yt_proc)
+                for proc in (ff_proc, yt_proc):
+                    if proc.returncode is None:
+                        await proc.wait()
+                self.foreground_audio[item_id] -= 1
+                if not self.foreground_audio[item_id]:
+                    self.foreground_audio.pop(item_id)
+                self.unpin(item_id)
+
+        return chunks()
 
     def album(self, item: dict, songs: bool = False) -> dict:
         value = {"id": item["albumId"], "name": item["album"], "artist": item["artist"], "artistId": item["artistId"],
@@ -606,6 +736,17 @@ def make_app(bridge: Bridge, ui: bool = False) -> FastAPI:
                     key = params.get("id", "")
                     bridge.readers[key] = bridge.readers.get(key, 0) + 1
                     try:
+                        range_hdr = request.headers.get("range", "").strip().lower()
+                        use_live = (
+                            action == "stream"
+                            and request.method != "HEAD"
+                            and (not range_hdr or range_hdr == "bytes=0-")
+                            and not (VIDEO_ID.fullmatch(key) and (bridge.cache / (key + ".mp3")).is_file())
+                        )
+                        if use_live:
+                            stream_iter = await bridge.open_live_stream(key)
+                            if stream_iter is not None:
+                                return StreamingResponse(stream_iter, media_type="audio/mpeg")
                         path = await bridge.audio(key)
                         return PinnedFileResponse(bridge, key, path)
                     except BaseException:
@@ -662,10 +803,12 @@ async def main():
     if len(str(options.get("password", ""))) < 8:
         raise SystemExit("Set a bridge password of at least 8 characters in the addon configuration before starting.")
     bridge = Bridge(options, Path(os.getenv("BRIDGE_DATA", "/data")))
-    # Stale work directories come only from interrupted downloads.
+    # Stale work directories/files come only from interrupted downloads.
     for path in bridge.cache.glob("work-*"):
         if path.is_dir():
             shutil.rmtree(path)
+        elif path.is_file():
+            path.unlink(missing_ok=True)
     await bridge.prune()
     bridge.prefetch = QueuePrefetch(bridge)
     watcher = asyncio.create_task(bridge.prefetch.run())
@@ -681,4 +824,6 @@ async def main():
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO)
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+    logging.getLogger("httpcore").setLevel(logging.WARNING)
     asyncio.run(main())

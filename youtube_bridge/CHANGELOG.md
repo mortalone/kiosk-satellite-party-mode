@@ -1,3 +1,10 @@
+# 0.1.5
+
+- Stream uncached tracks progressively via `yt-dlp` piped to `ffmpeg` so Music Assistant receives audio bytes within seconds instead of timing out after 15s on long mixes.
+- Cache completed live streams to disk for instant replay and HTTP Range support.
+- Update `yt-dlp` to `2026.12.6`.
+- Reduce `httpx`/`httpcore` log noise and log background generation failures and stream TTFB.
+
 # 0.1.4
 
 - Fix repeated errors/loading on MA track detail pages: return an empty successful getSimilarSongs response, matching the action used by MA.

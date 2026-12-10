@@ -45,6 +45,9 @@ class ContractTests(unittest.IsolatedAsyncioTestCase):
                 return ""
             raise AssertionError(args)
         self.bridge.command = command
+        async def no_live_stream(_item_id):
+            return None
+        self.bridge.open_live_stream = no_live_stream
         async def captions(*args):
             return {"lyrics": []}
         self.bridge.caption_command = captions
