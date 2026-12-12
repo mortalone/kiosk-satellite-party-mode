@@ -53,6 +53,35 @@ def warm_rgbw(warmth_k=2200, intensity=1.0):
     return (r * s, g * s, b * s, w * s)
 
 
+def warm_rgb(warmth_k=2200, intensity=1.0):
+    """Return calibrated (r, g, b, 0.0) in 0..1 for 3-channel RGB strings (no W diode).
+
+    Tuned around warm tungsten/candle ratios (low B to avoid pink/magenta cast).
+    """
+    k = max(1800, min(3500, int(warmth_k)))
+    if k <= 2200:
+        t = (k - 1800) / 400.0
+        r = _lerp(0.80, 0.78, t)
+        g = _lerp(0.22, 0.26, t)
+        b = _lerp(0.01, 0.045, t)
+    elif k <= 2700:
+        t = (k - 2200) / 500.0
+        r = _lerp(0.78, 0.86, t)
+        g = _lerp(0.26, 0.38, t)
+        b = _lerp(0.045, 0.14, t)
+    else:
+        t = (k - 2700) / 800.0
+        r = _lerp(0.86, 1.00, t)
+        g = _lerp(0.38, 0.62, t)
+        b = _lerp(0.14, 0.34, t)
+    s = _clamp01(intensity) ** 1.3
+    return (r * s, g * s, b * s, 0.0)
+
+
+def warm_color(warmth_k=2200, intensity=1.0, rgb_only=False):
+    return warm_rgb(warmth_k, intensity) if rgb_only else warm_rgbw(warmth_k, intensity)
+
+
 def encode_rgbw(r, g, b, w, gamma=1.0):
     """Convert 0..1 channels to 0..255 ints while preserving exact channel ratios."""
     def ch(v):
@@ -74,16 +103,17 @@ def _mix_rgbw(c1, c2, t):
     return tuple(a + (b - a) * t for a, b in zip(c1, c2))
 
 
-def render_frame(effect, num_leds, elapsed_s, warmth_k=2300, speed=1.0, custom_rgbw=(0, 0, 0, 255)):
+def render_frame(effect, num_leds, elapsed_s, warmth_k=2300, speed=1.0, custom_rgbw=(0, 0, 0, 255), rgb_only=False):
     """Render one frame of (r, g, b, w) uint8 tuples for num_leds."""
     if num_leds <= 0:
         return []
     t = elapsed_s * max(0.1, float(speed))
-    base_warm = warm_rgbw(warmth_k, 1.0)
+    base_warm = warm_color(warmth_k, 1.0, rgb_only=rgb_only)
     pixels = []
 
     if effect == "pure_w":
-        return [(0, 0, 0, 255)] * num_leds
+        px = encode_rgbw(*warm_rgb(3200, 1.0)) if rgb_only else (0, 0, 0, 255)
+        return [px] * num_leds
 
     if effect == "custom_rgbw":
         px = tuple(max(0, min(255, int(c))) for c in custom_rgbw)
@@ -94,12 +124,12 @@ def render_frame(effect, num_leds, elapsed_s, warmth_k=2300, speed=1.0, custom_r
         return [px] * num_leds
 
     if effect == "warm_twinkle":
-        dim_base = warm_rgbw(warmth_k, 0.52)
+        dim_base = warm_color(warmth_k, 0.52, rgb_only=rgb_only)
         peak_gold = (
             min(1.0, base_warm[0] * 1.15 + 0.15),
             min(1.0, base_warm[1] * 1.10 + 0.06),
             base_warm[2],
-            min(1.0, base_warm[3] * 1.10 + 0.15),
+            0.0 if rgb_only else min(1.0, base_warm[3] * 1.10 + 0.15),
         )
         for i in range(num_leds):
             period = 3.2 + _hash01(i, 1) * 4.5
@@ -123,12 +153,12 @@ def render_frame(effect, num_leds, elapsed_s, warmth_k=2300, speed=1.0, custom_r
             flutter = (0.5 + 0.5 * math.sin(t * s3 + p3)) ** 3.0
             flicker = 0.32 + 0.68 * (0.45 * breath + 0.35 * dance + 0.20 * flutter)
             k_shift = max(1800, min(3500, int(warmth_k - (1.0 - flicker) * 550 + (flicker - 0.7) * 150)))
-            c = warm_rgbw(k_shift, flicker)
+            c = warm_color(k_shift, flicker, rgb_only=rgb_only)
             pixels.append(encode_rgbw(*c))
         return pixels
 
     if effect == "ember_drift":
-        deep_ember = (0.72, 0.11, 0.0, 0.14)
+        deep_ember = (0.72, 0.11, 0.0, 0.0 if rgb_only else 0.14)
         for i in range(num_leds):
             pos = (i / max(1, num_leds)) * 6.0
             w1 = 0.5 + 0.5 * math.sin(pos * math.tau - t * 0.65 + _hash01(i, 5) * 0.8)

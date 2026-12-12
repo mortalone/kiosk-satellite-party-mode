@@ -1,5 +1,5 @@
 name: Twinkly Tree
-version: "0.2.1"
+version: "0.2.2"
 slug: twinkly_tree
 description: Unified 4-channel RGBW + 3-channel RGB controller with calibrated warm white and native effects for Twinkly Christmas tree strings
 url: https://github.com/mortalone/kiosk-satellite-party-mode/tree/main/twinkly_tree

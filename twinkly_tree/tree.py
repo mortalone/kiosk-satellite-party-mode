@@ -9,7 +9,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from effects import EFFECTS, encode_rgbw, render_frame, warm_rgbw
+from effects import EFFECTS, encode_rgbw, render_frame, warm_color
 
 LOG = logging.getLogger("twinkly_tree")
 MODES = {"effect", "off", "restore"}
@@ -123,7 +123,7 @@ class TreeController:
         self.revision = 0
         self.started_at = time.monotonic()
         self.info = {
-            "version": "0.2.1",
+            "version": "0.2.2",
             "label": self.label,
             "connected": False,
             "device_name": "",
@@ -178,7 +178,8 @@ class TreeController:
 
     def status(self):
         with self.lock:
-            warm_rgbw_bytes = list(encode_rgbw(*warm_rgbw(self.settings["warmth"], 1.0)))
+            rgb_only = self.info["bytes_per_led"] == 3
+            warm_rgbw_bytes = list(encode_rgbw(*warm_color(self.settings["warmth"], 1.0, rgb_only=rgb_only)))
             return {
                 **self.info,
                 **self.settings,
@@ -306,6 +307,7 @@ class TreeController:
                             warmth_k=settings["warmth"],
                             speed=settings["speed"],
                             custom_rgbw=settings["custom_rgbw"],
+                            rgb_only=(bpl == 3),
                         )
                         payload = pack_frame(pixels, bytes_per_led=bpl)
                         dev.set_rt_frame_socket(io.BytesIO(payload), version=3)
