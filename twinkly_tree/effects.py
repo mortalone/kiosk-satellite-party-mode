@@ -3,6 +3,8 @@ import colorsys
 import math
 
 EFFECTS = (
+    "pure_w",
+    "custom_rgbw",
     "warm_glow",
     "warm_twinkle",
     "candlelight",
@@ -25,24 +27,18 @@ def _lerp(a, b, t):
 def warm_rgbw(warmth_k=2200, intensity=1.0):
     """Return calibrated linear (r, g, b, w) in 0..1 tuned for Twinkly RGBW."""
     k = max(1800, min(3500, int(warmth_k)))
-    if k <= 2200:
-        t = (k - 1800) / 400.0
-        r = _lerp(1.00, 1.00, t)
-        g = _lerp(0.46, 0.56, t)
+    if k <= 2700:
+        t = (k - 1800) / 900.0
+        r = _lerp(0.65, 0.15, t)
+        g = _lerp(0.08, 0.02, t)
         b = 0.0
-        w = _lerp(0.16, 0.36, t)
-    elif k <= 2700:
-        t = (k - 2200) / 500.0
-        r = _lerp(1.00, 0.90, t)
-        g = _lerp(0.56, 0.60, t)
-        b = 0.0
-        w = _lerp(0.36, 0.66, t)
+        w = _lerp(0.35, 1.00, t)
     else:
         t = (k - 2700) / 800.0
-        r = _lerp(0.90, 0.68, t)
-        g = _lerp(0.60, 0.50, t)
+        r = _lerp(0.15, 0.0, t)
+        g = _lerp(0.02, 0.0, t)
         b = 0.0
-        w = _lerp(0.66, 0.92, t)
+        w = 1.00
     s = _clamp01(intensity)
     return (r * s, g * s, b * s, w * s)
 
@@ -68,13 +64,20 @@ def _mix_rgbw(c1, c2, t):
     return tuple(a + (b - a) * t for a, b in zip(c1, c2))
 
 
-def render_frame(effect, num_leds, elapsed_s, warmth_k=2300, speed=1.0):
+def render_frame(effect, num_leds, elapsed_s, warmth_k=2300, speed=1.0, custom_rgbw=(0, 0, 0, 255)):
     """Render one frame of (r, g, b, w) uint8 tuples for num_leds."""
     if num_leds <= 0:
         return []
     t = elapsed_s * max(0.1, float(speed))
     base_warm = warm_rgbw(warmth_k, 1.0)
     pixels = []
+
+    if effect == "pure_w":
+        return [(0, 0, 0, 255)] * num_leds
+
+    if effect == "custom_rgbw":
+        px = tuple(max(0, min(255, int(c))) for c in custom_rgbw)
+        return [px] * num_leds
 
     if effect == "warm_glow":
         px = encode_rgbw(*base_warm)

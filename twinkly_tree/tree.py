@@ -40,6 +40,17 @@ def validate_control(data):
             if not math.isfinite(val) or not (low <= val <= high):
                 raise ValueError(f"{key} must be {low}..{high}")
             result[key] = int(round(val)) if is_int else round(val, 2)
+    if "custom_rgbw" in data:
+        arr = data["custom_rgbw"]
+        if not isinstance(arr, list) or len(arr) != 4:
+            raise ValueError("custom_rgbw must be a list of 4 integers (0..255)")
+        cleaned = []
+        for c in arr:
+            iv = int(c)
+            if not (0 <= iv <= 255):
+                raise ValueError("custom_rgbw channels must be 0..255")
+            cleaned.append(iv)
+        result["custom_rgbw"] = cleaned
     return result
 
 
@@ -85,15 +96,16 @@ class TreeController:
             "mode": saved.get("mode", "effect"),
             "effect": saved.get("effect", options.get("effect", "warm_twinkle")),
             "brightness": int(saved.get("brightness", options.get("brightness", 45))),
-            "warmth": int(saved.get("warmth", options.get("warmth", 2300))),
+            "warmth": int(saved.get("warmth", options.get("warmth", 2200))),
             "speed": float(saved.get("speed", options.get("speed", 1.0))),
+            "custom_rgbw": list(saved.get("custom_rgbw", [0, 0, 0, 255])),
         }
         if self.settings["effect"] not in EFFECTS:
             self.settings["effect"] = "warm_twinkle"
         self.revision = 0
         self.started_at = time.monotonic()
         self.info = {
-            "version": "0.1.1",
+            "version": "0.1.2",
             "connected": False,
             "device_name": "",
             "product_code": "",
@@ -256,6 +268,7 @@ class TreeController:
                             t0 - self.started_at,
                             warmth_k=settings["warmth"],
                             speed=settings["speed"],
+                            custom_rgbw=settings["custom_rgbw"],
                         )
                         payload = pack_frame(pixels, bytes_per_led=bpl)
                         dev.set_rt_frame_socket(io.BytesIO(payload), version=3)

@@ -1,4 +1,6 @@
 const EFFECT_LABELS = {
+  pure_w: "Kun W-diode",
+  custom_rgbw: "Egen RGBW",
   warm_glow: "Ren Varm Glød",
   warm_twinkle: "Varm + Stjerneglimt",
   candlelight: "Stearinlys",
@@ -14,6 +16,10 @@ const effectsEl = document.getElementById("effects");
 const warmthEl = document.getElementById("warmth");
 const brightnessEl = document.getElementById("brightness");
 const speedEl = document.getElementById("speed");
+const chR = document.getElementById("ch-r");
+const chG = document.getElementById("ch-g");
+const chB = document.getElementById("ch-b");
+const chW = document.getElementById("ch-w");
 
 async function postControl(payload) {
   const res = await fetch("api/control", {
@@ -50,6 +56,16 @@ function render(s) {
   document.getElementById("val-brightness").textContent = `${s.brightness}%`;
   speedEl.value = s.speed;
   document.getElementById("val-speed").textContent = `${Number(s.speed).toFixed(1)}x`;
+
+  const rgbw = s.custom_rgbw || [0, 0, 0, 255];
+  chR.value = rgbw[0];
+  chG.value = rgbw[1];
+  chB.value = rgbw[2];
+  chW.value = rgbw[3];
+  document.getElementById("val-ch-r").textContent = rgbw[0];
+  document.getElementById("val-ch-g").textContent = rgbw[1];
+  document.getElementById("val-ch-b").textContent = rgbw[2];
+  document.getElementById("val-ch-w").textContent = rgbw[3];
 }
 
 async function refresh() {
@@ -61,9 +77,21 @@ async function refresh() {
   }
 }
 
+function sendCustomRgbw() {
+  postControl({
+    mode: "effect",
+    effect: "custom_rgbw",
+    custom_rgbw: [Number(chR.value), Number(chG.value), Number(chB.value), Number(chW.value)]
+  });
+}
+
 warmthEl.onchange = () => postControl({ mode: "effect", warmth: Number(warmthEl.value) });
 brightnessEl.onchange = () => postControl({ brightness: Number(brightnessEl.value) });
 speedEl.onchange = () => postControl({ speed: Number(speedEl.value) });
+chR.onchange = sendCustomRgbw;
+chG.onchange = sendCustomRgbw;
+chB.onchange = sendCustomRgbw;
+chW.onchange = sendCustomRgbw;
 document.getElementById("btn-off").onclick = () => postControl({ mode: "off" });
 document.getElementById("btn-restore").onclick = () => postControl({ mode: "restore" });
 

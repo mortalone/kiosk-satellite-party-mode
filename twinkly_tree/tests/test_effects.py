@@ -12,8 +12,8 @@ class TestTwinklyTreeEffects(unittest.TestCase):
     def test_warm_rgbw_balances_amber_and_w_with_no_blue(self):
         r, g, b, w = warm_rgbw(2200, 1.0)
         self.assertGreater(r, g)
-        self.assertGreater(g, 0.4)
-        self.assertGreater(w, 0.2)
+        self.assertLessEqual(g, 0.1)
+        self.assertGreater(w, 0.5)
         self.assertEqual(b, 0.0)
 
     def test_encode_rgbw_gamma_bounds(self):
