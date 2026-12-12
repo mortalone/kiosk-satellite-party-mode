@@ -93,7 +93,7 @@ class TreeController:
         self.revision = 0
         self.started_at = time.monotonic()
         self.info = {
-            "version": "0.1.0",
+            "version": "0.1.1",
             "connected": False,
             "device_name": "",
             "product_code": "",

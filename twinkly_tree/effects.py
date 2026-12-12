@@ -22,33 +22,33 @@ def _lerp(a, b, t):
     return a + (b - a) * _clamp01(t)
 
 
-def warm_rgbw(warmth_k=2300, intensity=1.0):
-    """Return calibrated linear (r, g, b, w) in 0..1 using the dedicated W channel."""
+def warm_rgbw(warmth_k=2200, intensity=1.0):
+    """Return calibrated linear (r, g, b, w) in 0..1 tuned for Twinkly RGBW."""
     k = max(1800, min(3500, int(warmth_k)))
-    if k <= 2300:
-        t = (k - 1800) / 500.0
-        r = _lerp(0.78, 0.34, t)
-        g = _lerp(0.20, 0.12, t)
+    if k <= 2200:
+        t = (k - 1800) / 400.0
+        r = _lerp(1.00, 1.00, t)
+        g = _lerp(0.46, 0.56, t)
         b = 0.0
-        w = _lerp(0.42, 0.88, t)
+        w = _lerp(0.16, 0.36, t)
     elif k <= 2700:
-        t = (k - 2300) / 400.0
-        r = _lerp(0.34, 0.08, t)
-        g = _lerp(0.12, 0.03, t)
+        t = (k - 2200) / 500.0
+        r = _lerp(1.00, 0.90, t)
+        g = _lerp(0.56, 0.60, t)
         b = 0.0
-        w = _lerp(0.88, 1.00, t)
+        w = _lerp(0.36, 0.66, t)
     else:
         t = (k - 2700) / 800.0
-        r = _lerp(0.08, 0.0, t)
-        g = _lerp(0.03, 0.04, t)
-        b = _lerp(0.0, 0.16, t)
-        w = 1.00
+        r = _lerp(0.90, 0.68, t)
+        g = _lerp(0.60, 0.50, t)
+        b = 0.0
+        w = _lerp(0.66, 0.92, t)
     s = _clamp01(intensity)
     return (r * s, g * s, b * s, w * s)
 
 
-def encode_rgbw(r, g, b, w, gamma=2.2):
-    """Apply gamma correction and convert linear 0..1 channels to 0..255 ints."""
+def encode_rgbw(r, g, b, w, gamma=1.6):
+    """Apply gentle gamma correction and convert 0..1 channels to 0..255 ints."""
     def ch(v):
         v = _clamp01(v)
         if v <= 0.0:

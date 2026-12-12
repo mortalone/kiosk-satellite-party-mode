@@ -9,10 +9,11 @@ from tree import pack_frame, validate_control
 
 
 class TestTwinklyTreeEffects(unittest.TestCase):
-    def test_warm_rgbw_uses_w_and_has_no_blue_at_warm_temps(self):
-        r, g, b, w = warm_rgbw(2300, 1.0)
-        self.assertGreater(w, 0.8)
+    def test_warm_rgbw_balances_amber_and_w_with_no_blue(self):
+        r, g, b, w = warm_rgbw(2200, 1.0)
         self.assertGreater(r, g)
+        self.assertGreater(g, 0.4)
+        self.assertGreater(w, 0.2)
         self.assertEqual(b, 0.0)
 
     def test_encode_rgbw_gamma_bounds(self):
