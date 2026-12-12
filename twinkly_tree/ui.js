@@ -11,6 +11,7 @@ const EFFECT_LABELS = {
   festive_sparkle: "Festligt Glimmer"
 };
 
+const titleEl = document.getElementById("title");
 const statusEl = document.getElementById("status");
 const effectsEl = document.getElementById("effects");
 const warmthEl = document.getElementById("warmth");
@@ -20,12 +21,23 @@ const chR = document.getElementById("ch-r");
 const chG = document.getElementById("ch-g");
 const chB = document.getElementById("ch-b");
 const chW = document.getElementById("ch-w");
+const rowChW = document.getElementById("row-ch-w");
+const channelsTitleEl = document.getElementById("channels-title");
+const ipBoxEl = document.getElementById("ip-box");
+const hostInputEl = document.getElementById("host-input");
+const tabTreeEl = document.getElementById("tab-tree");
+const tabBeadsEl = document.getElementById("tab-beads");
+const dotTreeEl = document.getElementById("dot-tree");
+const dotBeadsEl = document.getElementById("dot-beads");
+
+let activeTarget = "tree";
+let lastData = null;
 
 async function postControl(payload) {
   const res = await fetch("api/control", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload)
+    body: JSON.stringify({ target: activeTarget, ...payload })
   });
   if (!res.ok) throw new Error(await res.text());
   render(await res.json());
@@ -33,11 +45,30 @@ async function postControl(payload) {
 
 let activeSlider = null;
 
-function render(s) {
+function render(root) {
+  lastData = root;
+  const targets = root.targets || { tree: root };
+  const s = targets[activeTarget] || root;
+
+  tabTreeEl.classList.toggle("active", activeTarget === "tree");
+  tabBeadsEl.classList.toggle("active", activeTarget === "beads");
+  dotTreeEl.classList.toggle("ok", Boolean(targets.tree && targets.tree.connected));
+  dotBeadsEl.classList.toggle("ok", Boolean(targets.beads && targets.beads.connected));
+
+  titleEl.textContent = s.label || (activeTarget === "beads" ? "Twinkly Beads (RGB)" : "Juletræ (RGBW)");
   const conn = s.connected
     ? `Forbundet til <strong>${s.device_name || "Twinkly"}</strong> (${s.leds} LEDs, ${s.led_profile})`
     : `Ikke forbundet${s.error ? `: ${s.error}` : ""}`;
   statusEl.innerHTML = `${conn}<br>Tilstand: <strong>${s.mode}</strong> · Effekt: <strong>${EFFECT_LABELS[s.effect] || s.effect}</strong> · Frame: ${s.last_frame_ms} ms`;
+
+  ipBoxEl.classList.toggle("hidden", Boolean(s.connected));
+  if (document.activeElement !== hostInputEl) {
+    hostInputEl.value = s.host || "";
+  }
+
+  const isRgbw = s.bytes_per_led !== 3;
+  rowChW.classList.toggle("hidden", !isRgbw);
+  channelsTitleEl.textContent = isRgbw ? "Direkte kanaler (Egen RGBW)" : "Direkte kanaler (Egen RGB)";
 
   const effectIds = s.effects || [];
   if (effectsEl.childElementCount !== effectIds.length) {
@@ -78,7 +109,7 @@ function render(s) {
     [chR, "val-ch-r", rgbw[0]],
     [chG, "val-ch-g", rgbw[1]],
     [chB, "val-ch-b", rgbw[2]],
-    [chW, "val-ch-w", rgbw[3]],
+    [chW, "val-ch-w", isRgbw ? rgbw[3] : 0],
   ];
   chEls.forEach(([el, valId, val]) => {
     if (activeSlider !== el) {
@@ -150,6 +181,21 @@ bindSlider(
   );
 });
 
+tabTreeEl.onclick = () => {
+  activeTarget = "tree";
+  if (lastData) render(lastData);
+};
+tabBeadsEl.onclick = () => {
+  activeTarget = "beads";
+  if (lastData) render(lastData);
+};
+document.getElementById("btn-host").onclick = () => {
+  postControl({ host: hostInputEl.value.trim() });
+};
+document.getElementById("btn-copy").onclick = () => {
+  const other = activeTarget === "tree" ? "beads" : "tree";
+  postControl({ copy_to: other });
+};
 document.getElementById("btn-off").onclick = () => postControl({ mode: "off" });
 document.getElementById("btn-restore").onclick = () => postControl({ mode: "restore" });
 

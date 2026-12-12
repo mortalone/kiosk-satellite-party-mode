@@ -51,6 +51,11 @@ def validate_control(data):
                 raise ValueError("custom_rgbw channels must be 0..255")
             cleaned.append(iv)
         result["custom_rgbw"] = cleaned
+    if "host" in data:
+        host = str(data["host"] or "").strip()
+        if len(host) > 128 or any(ch.isspace() for ch in host):
+            raise ValueError("Invalid host")
+        result["host"] = host
     return result
 
 
@@ -65,8 +70,12 @@ def pack_frame(pixels, bytes_per_led=4):
             buf[off + 2] = g
             buf[off + 3] = b
     else:
-        for idx, (r, g, b, _w) in enumerate(pixels):
+        for idx, (r, g, b, w) in enumerate(pixels):
             off = idx * 3
+            if w:
+                r = min(255, r + w)
+                g = min(255, g + int(round(w * 0.92)))
+                b = min(255, b + int(round(w * 0.78)))
             buf[off] = r
             buf[off + 1] = g
             buf[off + 2] = b
@@ -81,17 +90,19 @@ def default_factory(host):
 class TreeController:
     """Owns the Twinkly device connection and streams 20 FPS RGBW frames."""
 
-    def __init__(self, options, state_path=Path("/data/state.json"), factory=default_factory):
-        self.host = str(options.get("device_ip", "") or "").strip()
+    def __init__(self, options, state_path=Path("/data/state.json"), factory=default_factory, host=None, label=""):
         self.api_token = str(options.get("api_token", "") or "").strip()
         self.fps = max(5, min(30, int(options.get("fps", 20))))
         self.state_path = Path(state_path)
         self.factory = factory
+        self.label = label
         self.lock = threading.Lock()
         self.stop_event = threading.Event()
         self.wake = threading.Event()
 
         saved = self._load_saved_state()
+        opt_host = str(options.get("device_ip", "") if host is None else host or "").strip()
+        self.host = opt_host or str(saved.get("host", "") or "").strip()
         self.settings = {
             "mode": saved.get("mode", "effect"),
             "effect": saved.get("effect", options.get("effect", "warm_twinkle")),
@@ -99,13 +110,15 @@ class TreeController:
             "warmth": int(saved.get("warmth", options.get("warmth", 2200))),
             "speed": float(saved.get("speed", options.get("speed", 1.0))),
             "custom_rgbw": list(saved.get("custom_rgbw", [0, 0, 0, 255])),
+            "host": self.host,
         }
         if self.settings["effect"] not in EFFECTS:
             self.settings["effect"] = "warm_twinkle"
         self.revision = 0
         self.started_at = time.monotonic()
         self.info = {
-            "version": "0.1.5",
+            "version": "0.2.0",
+            "label": self.label,
             "connected": False,
             "device_name": "",
             "product_code": "",
@@ -118,7 +131,8 @@ class TreeController:
             "error": "",
         }
         self._state_dirty = False
-        self._thread = threading.Thread(target=self._run, name="twinkly-tree-loop", daemon=True)
+        self._host_changed = False
+        self._thread = threading.Thread(target=self._run, name=f"twinkly-{label or 'tree'}-loop", daemon=True)
 
     def _load_saved_state(self):
         try:
@@ -146,6 +160,10 @@ class TreeController:
     def update(self, patch):
         validated = validate_control(patch)
         with self.lock:
+            if "host" in validated and validated["host"] != self.host:
+                self.host = validated["host"]
+                self._host_changed = True
+                self.info.update(connected=False, error="")
             self.settings.update(validated)
             self.revision += 1
             self._state_dirty = True
@@ -158,6 +176,7 @@ class TreeController:
             return {
                 **self.info,
                 **self.settings,
+                "host": self.host,
                 "warm_rgbw": warm_rgbw_bytes,
                 "fps": self.fps,
                 "effects": list(EFFECTS),
@@ -200,6 +219,16 @@ class TreeController:
                 with self.lock:
                     settings = dict(self.settings)
                     revision = self.revision
+                    host_changed = self._host_changed
+                    self._host_changed = False
+
+                if host_changed and dev is not None:
+                    self._close_device(dev)
+                    dev = None
+                    original = None
+                    last_brightness = None
+                    applied_mode = ""
+                    next_retry = 0.0
 
                 mode = settings["mode"]
                 if mode == "restore" and dev is None:
@@ -207,7 +236,7 @@ class TreeController:
                     self.wake.clear()
                     continue
 
-                if time.monotonic() < next_retry:
+                if time.monotonic() < next_retry and not host_changed:
                     self.wake.wait(0.25)
                     self.wake.clear()
                     continue
@@ -215,7 +244,7 @@ class TreeController:
                 try:
                     if dev is None:
                         if not self.host:
-                            raise ValueError("Set device_ip in the add-on configuration first")
+                            raise ValueError("Mangler IP-adresse")
                         dev = self.factory(self.host)
                         d_info = dev.get_device_info()
                         curr_mode = dev.get_mode().get("mode", "off")
@@ -375,11 +404,72 @@ class TreeHandler(BaseHTTPRequestHandler):
             return self._send_json(400, {"error": str(exc)})
 
 
+class MultiTreeController:
+    """Manages multiple Twinkly strings (tree + beads) side by side."""
+
+    def __init__(self, options, state_dir=Path("/data"), factory=default_factory):
+        self.api_token = str(options.get("api_token", "") or "").strip()
+        state_dir = Path(state_dir)
+        self.controllers = {
+            "tree": TreeController(
+                options,
+                state_path=state_dir / "state.json",
+                factory=factory,
+                host=options.get("device_ip", ""),
+                label="Juletræ (RGBW)",
+            ),
+            "beads": TreeController(
+                options,
+                state_path=state_dir / "state_beads.json",
+                factory=factory,
+                host=options.get("beads_ip", ""),
+                label="Twinkly Beads (RGB)",
+            ),
+        }
+
+    def start(self):
+        for ctrl in self.controllers.values():
+            ctrl.start()
+
+    def stop(self):
+        for ctrl in self.controllers.values():
+            ctrl.stop()
+
+    def status(self):
+        targets = {key: ctrl.status() for key, ctrl in self.controllers.items()}
+        primary = targets["tree"]
+        return {**primary, "targets": targets}
+
+    def update(self, payload):
+        if not isinstance(payload, dict):
+            raise ValueError("Payload must be a JSON object")
+        data = dict(payload)
+        target = str(data.pop("target", "tree") or "tree")
+        if target not in self.controllers:
+            raise ValueError(f"Unknown target: {target}")
+        copy_to = data.pop("copy_to", None)
+        if copy_to is not None:
+            if copy_to not in self.controllers:
+                raise ValueError(f"Unknown copy_to target: {copy_to}")
+            src = self.controllers[target].status()
+            self.controllers[copy_to].update({
+                "mode": src["mode"],
+                "effect": src["effect"],
+                "brightness": src["brightness"],
+                "warmth": src["warmth"],
+                "speed": src["speed"],
+                "custom_rgbw": list(src["custom_rgbw"]),
+            })
+        elif data:
+            self.controllers[target].update(data)
+        return self.status()
+
+
 def main():
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     options_path = Path("/data/options.json")
     options = json.loads(options_path.read_text(encoding="utf-8")) if options_path.exists() else {}
-    controller = TreeController(options)
+    controller = MultiTreeController(options)
     controller.start()
 
     class IngressHandler(TreeHandler):

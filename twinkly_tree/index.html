@@ -57,19 +57,45 @@
     input[type="range"] { width: 100%; accent-color: var(--accent); }
     .actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
     .actions button { flex: 1; text-align: center; min-width: 110px; }
+    .tabs { display: flex; gap: 10px; }
+    .tab { flex: 1; display: flex; justify-content: space-between; align-items: center; font-weight: 600; }
+    .dot { width: 9px; height: 9px; border-radius: 50%; background: #777; display: inline-block; margin-left: 8px; }
+    .dot.ok { background: #56c271; }
+    .ip-row { display: flex; gap: 8px; margin-top: 10px; }
+    .ip-row input {
+      flex: 1;
+      padding: 8px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: #141a16;
+      color: var(--text);
+      font-size: 0.9rem;
+    }
+    .ip-row button { flex: 0 0 auto; padding: 8px 14px; }
+    .hidden { display: none; }
   </style>
 </head>
 <body>
   <div class="wrap">
+    <div class="tabs">
+      <button id="tab-tree" class="tab active" type="button"><span>Juletræ (RGBW)</span><span id="dot-tree" class="dot"></span></button>
+      <button id="tab-beads" class="tab" type="button"><span>Twinkly Beads (RGB)</span><span id="dot-beads" class="dot"></span></button>
+    </div>
+
     <div class="card">
-      <h1>Twinkly Tree (RGBW)</h1>
+      <h1 id="title">Twinkly Tree (RGBW)</h1>
       <div id="status" class="status">Indlæser...</div>
+      <div id="ip-box" class="ip-row hidden">
+        <input id="host-input" type="text" placeholder="Indtast IP (f.eks. 192.168.0.xxx)">
+        <button id="btn-host" type="button">Forbind</button>
+      </div>
     </div>
 
     <div class="card">
       <strong>Effekter (uden mapning)</strong>
       <div id="effects" class="grid"></div>
       <div class="actions">
+        <button id="btn-copy" type="button">Kopiér til den anden kæde</button>
         <button id="btn-off" type="button">Sluk</button>
         <button id="btn-restore" type="button">Frigiv til Twinkly-app</button>
       </div>
@@ -91,8 +117,8 @@
     </div>
 
     <div class="card">
-      <strong>Direkte kanaler (Egen RGBW)</strong>
-      <div class="row">
+      <strong id="channels-title">Direkte kanaler (Egen RGBW)</strong>
+      <div id="row-ch-w" class="row">
         <div class="row-head"><span>W (Hvid diode)</span><span id="val-ch-w">255</span></div>
         <input id="ch-w" type="range" min="0" max="255" step="1" value="255">
       </div>

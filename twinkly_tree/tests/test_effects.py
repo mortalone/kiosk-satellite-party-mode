@@ -39,11 +39,29 @@ class TestTwinklyTreeEffects(unittest.TestCase):
         packed = pack_frame([(10, 20, 30, 40)], bytes_per_led=4)
         self.assertEqual(packed, bytes([40, 10, 20, 30]))
 
+    def test_pack_frame_rgb_folds_white(self):
+        packed = pack_frame([(10, 20, 30, 100)], bytes_per_led=3)
+        self.assertEqual(packed, bytes([110, 112, 108]))
+
     def test_validate_control(self):
         res = validate_control({"mode": "effect", "effect": "warm_twinkle", "warmth": 2200, "brightness": 50, "speed": 1.5})
         self.assertEqual(res["warmth"], 2200)
         with self.assertRaises(ValueError):
             validate_control({"effect": "nonexistent"})
+
+    def test_multi_tree_controller_routes_targets(self):
+        import tempfile
+        from pathlib import Path
+        from tree import MultiTreeController
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ctrl = MultiTreeController({"device_ip": "1.2.3.4", "beads_ip": "1.2.3.5"}, state_dir=Path(tmp))
+            st = ctrl.update({"target": "beads", "effect": "candlelight", "warmth": 2100})
+            self.assertEqual(st["targets"]["beads"]["effect"], "candlelight")
+            self.assertEqual(st["targets"]["beads"]["warmth"], 2100)
+            self.assertEqual(st["targets"]["tree"]["effect"], "warm_twinkle")
+            st2 = ctrl.update({"target": "beads", "copy_to": "tree"})
+            self.assertEqual(st2["targets"]["tree"]["effect"], "candlelight")
 
 
 if __name__ == "__main__":
