@@ -83,8 +83,14 @@ def pack_frame(pixels, bytes_per_led=4):
 
 
 def default_factory(host):
+    import socket
     from xled.control import HighControlInterface
-    return HighControlInterface(host)
+
+    dev = HighControlInterface(host)
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
+    sock.bind(("", 0))
+    dev.udpclient._handle = sock
+    return dev
 
 
 class TreeController:
@@ -117,7 +123,7 @@ class TreeController:
         self.revision = 0
         self.started_at = time.monotonic()
         self.info = {
-            "version": "0.2.0",
+            "version": "0.2.1",
             "label": self.label,
             "connected": False,
             "device_name": "",
