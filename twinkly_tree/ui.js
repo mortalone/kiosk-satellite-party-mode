@@ -31,43 +31,61 @@ async function postControl(payload) {
   render(await res.json());
 }
 
+let activeSlider = null;
+
 function render(s) {
   const conn = s.connected
     ? `Forbundet til <strong>${s.device_name || "Twinkly"}</strong> (${s.leds} LEDs, ${s.led_profile})`
     : `Ikke forbundet${s.error ? `: ${s.error}` : ""}`;
   statusEl.innerHTML = `${conn}<br>Tilstand: <strong>${s.mode}</strong> · Effekt: <strong>${EFFECT_LABELS[s.effect] || s.effect}</strong> · Frame: ${s.last_frame_ms} ms`;
 
-  effectsEl.innerHTML = "";
-  (s.effects || []).forEach((id) => {
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.textContent = EFFECT_LABELS[id] || id;
-    if (s.mode === "effect" && s.effect === id) btn.classList.add("active");
-    btn.onclick = () => postControl({ mode: "effect", effect: id });
-    effectsEl.appendChild(btn);
+  const effectIds = s.effects || [];
+  if (effectsEl.childElementCount !== effectIds.length) {
+    effectsEl.innerHTML = "";
+    effectIds.forEach((id) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.dataset.effect = id;
+      btn.textContent = EFFECT_LABELS[id] || id;
+      btn.onclick = () => postControl({ mode: "effect", effect: id });
+      effectsEl.appendChild(btn);
+    });
+  }
+  Array.from(effectsEl.children).forEach((btn) => {
+    btn.classList.toggle("active", s.mode === "effect" && s.effect === btn.dataset.effect);
   });
 
   document.getElementById("btn-off").classList.toggle("active", s.mode === "off");
   document.getElementById("btn-restore").classList.toggle("active", s.mode === "restore");
 
-  warmthEl.value = s.warmth;
-  document.getElementById("val-warmth").textContent = `${s.warmth} K`;
-  brightnessEl.value = s.brightness;
-  document.getElementById("val-brightness").textContent = `${s.brightness}%`;
-  speedEl.value = s.speed;
-  document.getElementById("val-speed").textContent = `${Number(s.speed).toFixed(1)}x`;
+  if (activeSlider !== warmthEl) {
+    warmthEl.value = s.warmth;
+    document.getElementById("val-warmth").textContent = `${s.warmth} K`;
+  }
+  if (activeSlider !== brightnessEl) {
+    brightnessEl.value = s.brightness;
+    document.getElementById("val-brightness").textContent = `${s.brightness}%`;
+  }
+  if (activeSlider !== speedEl) {
+    speedEl.value = s.speed;
+    document.getElementById("val-speed").textContent = `${Number(s.speed).toFixed(1)}x`;
+  }
 
   const rgbw = s.effect === "custom_rgbw"
     ? (s.custom_rgbw || [0, 0, 0, 255])
     : (s.warm_rgbw || s.custom_rgbw || [0, 0, 0, 255]);
-  chR.value = rgbw[0];
-  chG.value = rgbw[1];
-  chB.value = rgbw[2];
-  chW.value = rgbw[3];
-  document.getElementById("val-ch-r").textContent = rgbw[0];
-  document.getElementById("val-ch-g").textContent = rgbw[1];
-  document.getElementById("val-ch-b").textContent = rgbw[2];
-  document.getElementById("val-ch-w").textContent = rgbw[3];
+  const chEls = [
+    [chR, "val-ch-r", rgbw[0]],
+    [chG, "val-ch-g", rgbw[1]],
+    [chB, "val-ch-b", rgbw[2]],
+    [chW, "val-ch-w", rgbw[3]],
+  ];
+  chEls.forEach(([el, valId, val]) => {
+    if (activeSlider !== el) {
+      el.value = val;
+      document.getElementById(valId).textContent = val;
+    }
+  });
 }
 
 async function refresh() {
@@ -88,30 +106,52 @@ function sendCustomRgbw() {
   postControl({ mode: "effect", effect: "custom_rgbw", custom_rgbw: rgbw });
 }
 
-let warmthTimer = null;
-warmthEl.oninput = () => {
-  document.getElementById("val-warmth").textContent = `${warmthEl.value} K`;
-  clearTimeout(warmthTimer);
-  warmthTimer = setTimeout(() => postControl({ mode: "effect", warmth: Number(warmthEl.value) }), 100);
-};
-warmthEl.onchange = () => {
-  clearTimeout(warmthTimer);
-  postControl({ mode: "effect", warmth: Number(warmthEl.value) });
-};
-brightnessEl.oninput = () => {
-  document.getElementById("val-brightness").textContent = `${brightnessEl.value}%`;
-};
-brightnessEl.onchange = () => postControl({ brightness: Number(brightnessEl.value) });
-speedEl.oninput = () => {
-  document.getElementById("val-speed").textContent = `${Number(speedEl.value).toFixed(1)}x`;
-};
-speedEl.onchange = () => postControl({ speed: Number(speedEl.value) });
-chR.onchange = sendCustomRgbw;
-chG.onchange = sendCustomRgbw;
-chB.onchange = sendCustomRgbw;
-chW.onchange = sendCustomRgbw;
+function bindSlider(el, onLiveLabel, onSend) {
+  let timer = null;
+  el.addEventListener("pointerdown", () => { activeSlider = el; });
+  el.addEventListener("touchstart", () => { activeSlider = el; }, { passive: true });
+  const release = () => { if (activeSlider === el) activeSlider = null; };
+  el.addEventListener("pointerup", release);
+  el.addEventListener("touchend", release);
+  el.oninput = () => {
+    activeSlider = el;
+    onLiveLabel();
+    clearTimeout(timer);
+    timer = setTimeout(onSend, 60);
+  };
+  el.onchange = () => {
+    clearTimeout(timer);
+    release();
+    onSend();
+  };
+}
+
+bindSlider(
+  warmthEl,
+  () => { document.getElementById("val-warmth").textContent = `${warmthEl.value} K`; },
+  () => postControl({ mode: "effect", warmth: Number(warmthEl.value) })
+);
+bindSlider(
+  brightnessEl,
+  () => { document.getElementById("val-brightness").textContent = `${brightnessEl.value}%`; },
+  () => postControl({ brightness: Number(brightnessEl.value) })
+);
+bindSlider(
+  speedEl,
+  () => { document.getElementById("val-speed").textContent = `${Number(speedEl.value).toFixed(1)}x`; },
+  () => postControl({ speed: Number(speedEl.value) })
+);
+[chR, chG, chB, chW].forEach((el, idx) => {
+  const ids = ["val-ch-r", "val-ch-g", "val-ch-b", "val-ch-w"];
+  bindSlider(
+    el,
+    () => { document.getElementById(ids[idx]).textContent = el.value; },
+    sendCustomRgbw
+  );
+});
+
 document.getElementById("btn-off").onclick = () => postControl({ mode: "off" });
 document.getElementById("btn-restore").onclick = () => postControl({ mode: "restore" });
 
 refresh();
-setInterval(refresh, 4000);
+setInterval(refresh, 3000);

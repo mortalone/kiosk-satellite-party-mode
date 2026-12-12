@@ -105,7 +105,7 @@ class TreeController:
         self.revision = 0
         self.started_at = time.monotonic()
         self.info = {
-            "version": "0.1.4",
+            "version": "0.1.5",
             "connected": False,
             "device_name": "",
             "product_code": "",
@@ -117,6 +117,7 @@ class TreeController:
             "rt_refreshes": 0,
             "error": "",
         }
+        self._state_dirty = False
         self._thread = threading.Thread(target=self._run, name="twinkly-tree-loop", daemon=True)
 
     def _load_saved_state(self):
@@ -147,8 +148,7 @@ class TreeController:
         with self.lock:
             self.settings.update(validated)
             self.revision += 1
-            snapshot = dict(self.settings)
-        self._save_state(snapshot)
+            self._state_dirty = True
         self.wake.set()
         return self.status()
 
@@ -293,6 +293,11 @@ class TreeController:
                     next_retry = time.monotonic() + 5.0
 
                 now = time.monotonic()
+                if self._state_dirty:
+                    with self.lock:
+                        snapshot = dict(self.settings)
+                        self._state_dirty = False
+                    self._save_state(snapshot)
                 dt = now - last_frame
                 last_frame = now
                 wait_s = max(0.005, (1.0 / self.fps) - dt) if mode == "effect" else 0.25

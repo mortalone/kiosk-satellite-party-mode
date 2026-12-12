@@ -25,30 +25,30 @@ def _lerp(a, b, t):
 
 
 def warm_rgbw(warmth_k=2200, intensity=1.0):
-    """Return calibrated (r, g, b, w) in 0..1 with W + R/G amber mixing.
+    """Return calibrated (r, g, b, w) in 0..1 for warm candle/incandescent white.
 
-    R:G stays around 4.5:1..4.9:1 to produce warm candle/incandescent amber
-    without green cast or pure red, while W scales from 0.24 (1800K) to 1.0 (3500K).
+    Keeps R:G around 2.9:1..3.75:1 (golden amber without green or red cast) and
+    ramps W from 0.08 (1800K) -> 0.29 (2200K) -> 0.61 (2700K) -> 1.00 (3500K).
     """
     k = max(1800, min(3500, int(warmth_k)))
     if k <= 2200:
         t = (k - 1800) / 400.0
-        r = _lerp(0.78, 0.42, t)
-        g = _lerp(0.16, 0.09, t)
+        r = _lerp(0.90, 0.80, t)
+        g = _lerp(0.24, 0.26, t)
         b = 0.0
-        w = _lerp(0.24, 0.72, t)
+        w = _lerp(0.08, 0.29, t)
     elif k <= 2700:
         t = (k - 2200) / 500.0
-        r = _lerp(0.42, 0.14, t)
-        g = _lerp(0.09, 0.03, t)
+        r = _lerp(0.80, 0.55, t)
+        g = _lerp(0.26, 0.19, t)
         b = 0.0
-        w = _lerp(0.72, 0.96, t)
+        w = _lerp(0.29, 0.61, t)
     else:
         t = (k - 2700) / 800.0
-        r = _lerp(0.14, 0.0, t)
-        g = _lerp(0.03, 0.0, t)
+        r = _lerp(0.55, 0.0, t)
+        g = _lerp(0.19, 0.0, t)
         b = 0.0
-        w = _lerp(0.96, 1.00, t)
+        w = _lerp(0.61, 1.00, t)
     s = _clamp01(intensity) ** 1.3
     return (r * s, g * s, b * s, w * s)
 
