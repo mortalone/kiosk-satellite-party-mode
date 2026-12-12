@@ -1,0 +1,181 @@
+"""4-channel RGBW effects with calibrated warm white and gamma correction."""
+import colorsys
+import math
+
+EFFECTS = (
+    "warm_glow",
+    "warm_twinkle",
+    "candlelight",
+    "ember_drift",
+    "christmas_wave",
+    "aurora",
+    "winter_frost",
+    "festive_sparkle",
+)
+
+
+def _clamp01(value):
+    return max(0.0, min(1.0, float(value)))
+
+
+def _lerp(a, b, t):
+    return a + (b - a) * _clamp01(t)
+
+
+def warm_rgbw(warmth_k=2300, intensity=1.0):
+    """Return calibrated linear (r, g, b, w) in 0..1 using the dedicated W channel."""
+    k = max(1800, min(3500, int(warmth_k)))
+    if k <= 2300:
+        t = (k - 1800) / 500.0
+        r = _lerp(0.78, 0.34, t)
+        g = _lerp(0.20, 0.12, t)
+        b = 0.0
+        w = _lerp(0.42, 0.88, t)
+    elif k <= 2700:
+        t = (k - 2300) / 400.0
+        r = _lerp(0.34, 0.08, t)
+        g = _lerp(0.12, 0.03, t)
+        b = 0.0
+        w = _lerp(0.88, 1.00, t)
+    else:
+        t = (k - 2700) / 800.0
+        r = _lerp(0.08, 0.0, t)
+        g = _lerp(0.03, 0.04, t)
+        b = _lerp(0.0, 0.16, t)
+        w = 1.00
+    s = _clamp01(intensity)
+    return (r * s, g * s, b * s, w * s)
+
+
+def encode_rgbw(r, g, b, w, gamma=2.2):
+    """Apply gamma correction and convert linear 0..1 channels to 0..255 ints."""
+    def ch(v):
+        v = _clamp01(v)
+        if v <= 0.0:
+            return 0
+        return max(1, min(255, int(round((v ** gamma) * 255.0))))
+    return (ch(r), ch(g), ch(b), ch(w))
+
+
+def _hash01(index, salt=0):
+    x = ((index + 1) * 374761393 + salt * 668265263) & 0xFFFFFFFF
+    x = ((x ^ (x >> 13)) * 1274126177) & 0xFFFFFFFF
+    return ((x ^ (x >> 16)) & 0xFFFFFF) / float(0x1000000)
+
+
+def _mix_rgbw(c1, c2, t):
+    t = _clamp01(t)
+    return tuple(a + (b - a) * t for a, b in zip(c1, c2))
+
+
+def render_frame(effect, num_leds, elapsed_s, warmth_k=2300, speed=1.0):
+    """Render one frame of (r, g, b, w) uint8 tuples for num_leds."""
+    if num_leds <= 0:
+        return []
+    t = elapsed_s * max(0.1, float(speed))
+    base_warm = warm_rgbw(warmth_k, 1.0)
+    pixels = []
+
+    if effect == "warm_glow":
+        px = encode_rgbw(*base_warm)
+        return [px] * num_leds
+
+    if effect == "warm_twinkle":
+        dim_base = warm_rgbw(warmth_k, 0.52)
+        peak_gold = (
+            min(1.0, base_warm[0] * 1.15 + 0.15),
+            min(1.0, base_warm[1] * 1.10 + 0.06),
+            base_warm[2],
+            min(1.0, base_warm[3] * 1.10 + 0.15),
+        )
+        for i in range(num_leds):
+            period = 3.2 + _hash01(i, 1) * 4.5
+            phase = _hash01(i, 2) * math.tau
+            wave = 0.5 + 0.5 * math.sin((t / period) * math.tau + phase)
+            spark = wave ** 5.0
+            c = _mix_rgbw(dim_base, peak_gold, spark)
+            pixels.append(encode_rgbw(*c))
+        return pixels
+
+    if effect == "candlelight":
+        for i in range(num_leds):
+            p1 = _hash01(i, 3) * math.tau
+            p2 = _hash01(i, 4) * math.tau
+            f1 = 0.5 + 0.5 * math.sin(t * 2.1 + p1)
+            f2 = 0.5 + 0.5 * math.sin(t * 3.7 + p2)
+            flicker = 0.58 + 0.42 * (0.65 * f1 + 0.35 * f2)
+            k_shift = max(1800, warmth_k - int((1.0 - flicker) * 350))
+            c = warm_rgbw(k_shift, flicker)
+            pixels.append(encode_rgbw(*c))
+        return pixels
+
+    if effect == "ember_drift":
+        deep_ember = (0.72, 0.11, 0.0, 0.14)
+        for i in range(num_leds):
+            pos = (i / max(1, num_leds)) * 6.0
+            w1 = 0.5 + 0.5 * math.sin(pos * math.tau - t * 0.65 + _hash01(i, 5) * 0.8)
+            w2 = 0.5 + 0.5 * math.sin(pos * math.tau * 0.5 + t * 0.42)
+            mix = (0.6 * w1 + 0.4 * w2) ** 1.4
+            c = _mix_rgbw(deep_ember, base_warm, mix)
+            pixels.append(encode_rgbw(*c))
+        return pixels
+
+    if effect == "christmas_wave":
+        palette = (
+            (0.85, 0.02, 0.01, 0.04),   # Deep Christmas red
+            base_warm,                  # Calibrated warm gold/white
+            (0.02, 0.68, 0.04, 0.06),   # Forest green
+            base_warm,                  # Calibrated warm gold/white
+        )
+        n = len(palette)
+        for i in range(num_leds):
+            u = ((i / max(1, num_leds)) * 3.0 - t * 0.18) % n
+            idx = int(u)
+            frac = 0.5 - 0.5 * math.cos((u - idx) * math.pi)
+            c = _mix_rgbw(palette[idx], palette[(idx + 1) % n], frac)
+            pixels.append(encode_rgbw(*c))
+        return pixels
+
+    if effect == "aurora":
+        for i in range(num_leds):
+            pos = i / max(1, num_leds)
+            w1 = 0.5 + 0.5 * math.sin(pos * 10.0 - t * 0.45 + _hash01(i, 6) * 0.5)
+            w2 = 0.5 + 0.5 * math.sin(pos * 6.0 + t * 0.30)
+            hue = (0.34 + 0.24 * w1 + 0.12 * w2) % 1.0  # Emerald -> cyan -> blue -> violet
+            val = 0.40 + 0.55 * (w1 * 0.6 + w2 * 0.4)
+            r, g, b = colorsys.hsv_to_rgb(hue, 0.88, val)
+            pixels.append(encode_rgbw(r, g, b, 0.04 * val))
+        return pixels
+
+    if effect == "winter_frost":
+        ice_blue = (0.08, 0.35, 0.85, 0.25)
+        snow_white = (0.12, 0.22, 0.35, 0.88)
+        for i in range(num_leds):
+            pos = i / max(1, num_leds)
+            wave = 0.5 + 0.5 * math.sin(pos * 14.0 - t * 0.35)
+            c = _mix_rgbw(ice_blue, snow_white, wave)
+            glint_phase = _hash01(i, 7) * math.tau
+            glint = max(0.0, math.sin(t * (1.2 + _hash01(i, 8)) + glint_phase)) ** 10
+            c = _mix_rgbw(c, (0.3, 0.5, 0.8, 1.0), glint)
+            pixels.append(encode_rgbw(*c))
+        return pixels
+
+    if effect == "festive_sparkle":
+        jewels = (
+            (0.90, 0.03, 0.04, 0.0),   # Ruby
+            (0.04, 0.72, 0.10, 0.0),   # Emerald
+            (0.06, 0.24, 0.90, 0.0),   # Sapphire
+            (0.85, 0.45, 0.02, 0.25),  # Gold
+        )
+        dim_base = warm_rgbw(warmth_k, 0.55)
+        for i in range(num_leds):
+            period = 4.0 + _hash01(i, 9) * 5.0
+            phase = _hash01(i, 10) * math.tau
+            spark = (0.5 + 0.5 * math.sin((t / period) * math.tau + phase)) ** 6.0
+            jewel = jewels[int(_hash01(i, 11) * len(jewels)) % len(jewels)]
+            c = _mix_rgbw(dim_base, jewel, spark)
+            pixels.append(encode_rgbw(*c))
+        return pixels
+
+    # Fallback to warm_glow
+    return [encode_rgbw(*base_warm)] * num_leds

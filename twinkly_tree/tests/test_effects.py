@@ -1,0 +1,46 @@
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from effects import EFFECTS, encode_rgbw, render_frame, warm_rgbw
+from tree import pack_frame, validate_control
+
+
+class TestTwinklyTreeEffects(unittest.TestCase):
+    def test_warm_rgbw_uses_w_and_has_no_blue_at_warm_temps(self):
+        r, g, b, w = warm_rgbw(2300, 1.0)
+        self.assertGreater(w, 0.8)
+        self.assertGreater(r, g)
+        self.assertEqual(b, 0.0)
+
+    def test_encode_rgbw_gamma_bounds(self):
+        px = encode_rgbw(0.0, 0.5, 1.0, 0.2)
+        self.assertEqual(px[0], 0)
+        self.assertEqual(px[2], 255)
+        self.assertTrue(all(0 <= c <= 255 for c in px))
+
+    def test_all_effects_render_valid_400_led_frames(self):
+        for effect in EFFECTS:
+            frame = render_frame(effect, 400, 12.34, warmth_k=2300, speed=1.2)
+            self.assertEqual(len(frame), 400)
+            for r, g, b, w in frame:
+                self.assertTrue(0 <= r <= 255)
+                self.assertTrue(0 <= g <= 255)
+                self.assertTrue(0 <= b <= 255)
+                self.assertTrue(0 <= w <= 255)
+
+    def test_pack_frame_rgbw_order(self):
+        packed = pack_frame([(10, 20, 30, 40)], bytes_per_led=4)
+        self.assertEqual(packed, bytes([40, 10, 20, 30]))
+
+    def test_validate_control(self):
+        res = validate_control({"mode": "effect", "effect": "warm_twinkle", "warmth": 2200, "brightness": 50, "speed": 1.5})
+        self.assertEqual(res["warmth"], 2200)
+        with self.assertRaises(ValueError):
+            validate_control({"effect": "nonexistent"})
+
+
+if __name__ == "__main__":
+    unittest.main()

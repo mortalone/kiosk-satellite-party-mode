@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="da">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Twinkly Tree</title>
+  <style>
+    :root {
+      --bg: #111613;
+      --card: #1a221d;
+      --border: #2a362f;
+      --text: #f3efe6;
+      --muted: #9aa79d;
+      --accent: #e0a96d;
+      --accent-bg: rgba(224, 169, 109, 0.18);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 16px;
+      font-family: system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+    }
+    .wrap { max-width: 720px; margin: 0 auto; display: grid; gap: 14px; }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 16px;
+    }
+    h1 { margin: 0 0 6px; font-size: 1.25rem; }
+    .status { font-size: 0.9rem; color: var(--muted); line-height: 1.45; }
+    .status strong { color: var(--text); }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+      gap: 10px;
+      margin-top: 10px;
+    }
+    button {
+      border: 1px solid var(--border);
+      background: #222d27;
+      color: var(--text);
+      border-radius: 10px;
+      padding: 12px 10px;
+      font-size: 0.92rem;
+      cursor: pointer;
+      text-align: left;
+    }
+    button.active {
+      border-color: var(--accent);
+      background: var(--accent-bg);
+    }
+    .row { display: grid; gap: 6px; margin-top: 12px; }
+    .row-head { display: flex; justify-content: space-between; font-size: 0.9rem; }
+    input[type="range"] { width: 100%; accent-color: var(--accent); }
+    .actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
+    .actions button { flex: 1; text-align: center; min-width: 110px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card">
+      <h1>Twinkly Tree (RGBW)</h1>
+      <div id="status" class="status">Indlæser...</div>
+    </div>
+
+    <div class="card">
+      <strong>Effekter (uden mapning)</strong>
+      <div id="effects" class="grid"></div>
+      <div class="actions">
+        <button id="btn-off" type="button">Sluk</button>
+        <button id="btn-restore" type="button">Frigiv til Twinkly-app</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="row">
+        <div class="row-head"><span>Varm tone (Kelvin)</span><span id="val-warmth">2300 K</span></div>
+        <input id="warmth" type="range" min="1800" max="3500" step="50" value="2300">
+      </div>
+      <div class="row">
+        <div class="row-head"><span>Lysstyrke</span><span id="val-brightness">45%</span></div>
+        <input id="brightness" type="range" min="0" max="100" step="1" value="45">
+      </div>
+      <div class="row">
+        <div class="row-head"><span>Hastighed</span><span id="val-speed">1.0x</span></div>
+        <input id="speed" type="range" min="0.1" max="3.0" step="0.1" value="1.0">
+      </div>
+    </div>
+  </div>
+  <script src="ui.js"></script>
+</body>
+</html>

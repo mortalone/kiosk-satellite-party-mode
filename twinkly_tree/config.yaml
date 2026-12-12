@@ -1,0 +1,32 @@
+name: Twinkly Tree
+version: "0.1.0"
+slug: twinkly_tree
+description: Separate 4-channel RGBW controller with calibrated warm white and native effects for Twinkly Christmas tree
+url: https://github.com/mortalone/kiosk-satellite-party-mode/tree/main/twinkly_tree
+arch: [amd64, aarch64]
+startup: application
+boot: auto
+init: false
+ingress: true
+ingress_port: 8099
+panel_icon: mdi:pine-tree
+ports:
+  8101/tcp: null
+ports_description:
+  8101/tcp: Optional authenticated API for Home Assistant automations
+options:
+  device_ip: ""
+  api_token: ""
+  brightness: 45
+  fps: 20
+  speed: 1.0
+  warmth: 2300
+  effect: warm_twinkle
+schema:
+  device_ip: str
+  api_token: password
+  brightness: int(0,100)
+  fps: int(5,30)
+  speed: float(0.1,5)
+  warmth: int(1800,3500)
+  effect: list(warm_glow|warm_twinkle|candlelight|ember_drift|christmas_wave|aurora|winter_frost|festive_sparkle)
