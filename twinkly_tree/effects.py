@@ -25,26 +25,37 @@ def _lerp(a, b, t):
 
 
 def warm_rgbw(warmth_k=2200, intensity=1.0):
-    """Return calibrated linear (r, g, b, w) in 0..1 tuned for Twinkly RGBW."""
+    """Return calibrated (r, g, b, w) in 0..1 with W dominant and gentle R+G amber tint.
+
+    Based on RGBW photometric mixing: keep W high (0.65..1.0) so it provides clean
+    white luminance, and add small R + tiny G (approx 3.5:1 R:G ratio) to shift
+    chromaticity into 1800K-2700K incandescent/candlelight without green or red cast.
+    """
     k = max(1800, min(3500, int(warmth_k)))
-    if k <= 2700:
-        t = (k - 1800) / 900.0
-        r = _lerp(0.65, 0.15, t)
-        g = _lerp(0.08, 0.02, t)
+    if k <= 2200:
+        t = (k - 1800) / 400.0
+        r = _lerp(0.36, 0.22, t)
+        g = _lerp(0.09, 0.055, t)
         b = 0.0
-        w = _lerp(0.35, 1.00, t)
+        w = _lerp(0.65, 0.92, t)
+    elif k <= 2700:
+        t = (k - 2200) / 500.0
+        r = _lerp(0.22, 0.06, t)
+        g = _lerp(0.055, 0.012, t)
+        b = 0.0
+        w = _lerp(0.92, 1.00, t)
     else:
         t = (k - 2700) / 800.0
-        r = _lerp(0.15, 0.0, t)
-        g = _lerp(0.02, 0.0, t)
+        r = _lerp(0.06, 0.0, t)
+        g = _lerp(0.012, 0.0, t)
         b = 0.0
         w = 1.00
-    s = _clamp01(intensity)
+    s = _clamp01(intensity) ** 1.3
     return (r * s, g * s, b * s, w * s)
 
 
-def encode_rgbw(r, g, b, w, gamma=1.6):
-    """Apply gentle gamma correction and convert 0..1 channels to 0..255 ints."""
+def encode_rgbw(r, g, b, w, gamma=1.0):
+    """Convert 0..1 channels to 0..255 ints while preserving exact channel ratios."""
     def ch(v):
         v = _clamp01(v)
         if v <= 0.0:
