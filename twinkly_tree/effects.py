@@ -25,31 +25,30 @@ def _lerp(a, b, t):
 
 
 def warm_rgbw(warmth_k=2200, intensity=1.0):
-    """Return calibrated (r, g, b, w) in 0..1 with W dominant and gentle R+G amber tint.
+    """Return calibrated (r, g, b, w) in 0..1 with W + R/G amber mixing.
 
-    Based on RGBW photometric mixing: keep W high (0.65..1.0) so it provides clean
-    white luminance, and add small R + tiny G (approx 3.5:1 R:G ratio) to shift
-    chromaticity into 1800K-2700K incandescent/candlelight without green or red cast.
+    R:G stays around 4.5:1..4.9:1 to produce warm candle/incandescent amber
+    without green cast or pure red, while W scales from 0.24 (1800K) to 1.0 (3500K).
     """
     k = max(1800, min(3500, int(warmth_k)))
     if k <= 2200:
         t = (k - 1800) / 400.0
-        r = _lerp(0.36, 0.22, t)
-        g = _lerp(0.09, 0.055, t)
+        r = _lerp(0.78, 0.42, t)
+        g = _lerp(0.16, 0.09, t)
         b = 0.0
-        w = _lerp(0.65, 0.92, t)
+        w = _lerp(0.24, 0.72, t)
     elif k <= 2700:
         t = (k - 2200) / 500.0
-        r = _lerp(0.22, 0.06, t)
-        g = _lerp(0.055, 0.012, t)
+        r = _lerp(0.42, 0.14, t)
+        g = _lerp(0.09, 0.03, t)
         b = 0.0
-        w = _lerp(0.92, 1.00, t)
+        w = _lerp(0.72, 0.96, t)
     else:
         t = (k - 2700) / 800.0
-        r = _lerp(0.06, 0.0, t)
-        g = _lerp(0.012, 0.0, t)
+        r = _lerp(0.14, 0.0, t)
+        g = _lerp(0.03, 0.0, t)
         b = 0.0
-        w = 1.00
+        w = _lerp(0.96, 1.00, t)
     s = _clamp01(intensity) ** 1.3
     return (r * s, g * s, b * s, w * s)
 
@@ -115,10 +114,15 @@ def render_frame(effect, num_leds, elapsed_s, warmth_k=2300, speed=1.0, custom_r
         for i in range(num_leds):
             p1 = _hash01(i, 3) * math.tau
             p2 = _hash01(i, 4) * math.tau
-            f1 = 0.5 + 0.5 * math.sin(t * 2.1 + p1)
-            f2 = 0.5 + 0.5 * math.sin(t * 3.7 + p2)
-            flicker = 0.58 + 0.42 * (0.65 * f1 + 0.35 * f2)
-            k_shift = max(1800, warmth_k - int((1.0 - flicker) * 350))
+            p3 = _hash01(i, 7) * math.tau
+            s1 = 0.8 + _hash01(i, 5) * 0.65
+            s2 = 2.4 + _hash01(i, 6) * 2.1
+            s3 = 6.5 + _hash01(i, 8) * 4.5
+            breath = 0.5 + 0.5 * math.sin(t * s1 + p1)
+            dance = 0.5 + 0.5 * math.sin(t * s2 + p2)
+            flutter = (0.5 + 0.5 * math.sin(t * s3 + p3)) ** 3.0
+            flicker = 0.32 + 0.68 * (0.45 * breath + 0.35 * dance + 0.20 * flutter)
+            k_shift = max(1800, min(3500, int(warmth_k - (1.0 - flicker) * 550 + (flicker - 0.7) * 150)))
             c = warm_rgbw(k_shift, flicker)
             pixels.append(encode_rgbw(*c))
         return pixels

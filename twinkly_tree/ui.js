@@ -57,7 +57,9 @@ function render(s) {
   speedEl.value = s.speed;
   document.getElementById("val-speed").textContent = `${Number(s.speed).toFixed(1)}x`;
 
-  const rgbw = s.custom_rgbw || [0, 0, 0, 255];
+  const rgbw = s.effect === "custom_rgbw"
+    ? (s.custom_rgbw || [0, 0, 0, 255])
+    : (s.warm_rgbw || s.custom_rgbw || [0, 0, 0, 255]);
   chR.value = rgbw[0];
   chG.value = rgbw[1];
   chB.value = rgbw[2];
@@ -78,15 +80,31 @@ async function refresh() {
 }
 
 function sendCustomRgbw() {
-  postControl({
-    mode: "effect",
-    effect: "custom_rgbw",
-    custom_rgbw: [Number(chR.value), Number(chG.value), Number(chB.value), Number(chW.value)]
-  });
+  const rgbw = [Number(chR.value), Number(chG.value), Number(chB.value), Number(chW.value)];
+  document.getElementById("val-ch-r").textContent = rgbw[0];
+  document.getElementById("val-ch-g").textContent = rgbw[1];
+  document.getElementById("val-ch-b").textContent = rgbw[2];
+  document.getElementById("val-ch-w").textContent = rgbw[3];
+  postControl({ mode: "effect", effect: "custom_rgbw", custom_rgbw: rgbw });
 }
 
-warmthEl.onchange = () => postControl({ mode: "effect", warmth: Number(warmthEl.value) });
+let warmthTimer = null;
+warmthEl.oninput = () => {
+  document.getElementById("val-warmth").textContent = `${warmthEl.value} K`;
+  clearTimeout(warmthTimer);
+  warmthTimer = setTimeout(() => postControl({ mode: "effect", warmth: Number(warmthEl.value) }), 100);
+};
+warmthEl.onchange = () => {
+  clearTimeout(warmthTimer);
+  postControl({ mode: "effect", warmth: Number(warmthEl.value) });
+};
+brightnessEl.oninput = () => {
+  document.getElementById("val-brightness").textContent = `${brightnessEl.value}%`;
+};
 brightnessEl.onchange = () => postControl({ brightness: Number(brightnessEl.value) });
+speedEl.oninput = () => {
+  document.getElementById("val-speed").textContent = `${Number(speedEl.value).toFixed(1)}x`;
+};
 speedEl.onchange = () => postControl({ speed: Number(speedEl.value) });
 chR.onchange = sendCustomRgbw;
 chG.onchange = sendCustomRgbw;
